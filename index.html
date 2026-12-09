@@ -175,7 +175,7 @@
       <!-- Route Planner Panel -->
       <div class="border-y-2 border-blue-600 bg-blue-50">
         <button type="button" id="btnToggleRoutePanel" class="w-full px-3 py-2.5 flex items-center justify-between text-xs font-extrabold bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white shadow-sm transition">
-          <span class="flex items-center gap-1.5"><span>🧭</span><span>自動路線規劃（依順路排序）</span></span>
+          <span class="flex items-center gap-1.5"><span>🧭</span><span>自動路線規劃（依號／順路）</span></span>
           <span id="routePanelArrow" class="text-[11px] font-bold bg-white/20 px-2 py-0.5 rounded-full text-white">展開 ▼</span>
         </button>
         <div id="routePanelBody" class="hidden px-3 pb-3 pt-2.5 space-y-2">
@@ -184,19 +184,23 @@
             <input id="routeRangeInput" type="text" placeholder="例如：100-120 或 100-110, 115" class="w-full rounded-lg border border-blue-300 bg-white px-2.5 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-blue-500" />
           </div>
 
-          <div class="flex items-center justify-between gap-2">
-            <select id="routeStartSelect" class="flex-1 rounded-lg border border-blue-300 bg-white px-2 py-1.5 text-[11px] font-medium text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500">
+          <div class="grid grid-cols-2 gap-1.5">
+            <select id="routeOrderSelect" class="rounded-lg border border-blue-300 bg-white px-2 py-1.5 text-[11px] font-semibold text-blue-900 focus:outline-none focus:ring-2 focus:ring-blue-500">
+              <option value="id_asc">依編號順序（不跳號）</option>
+              <option value="optimize">自動排最順路</option>
+            </select>
+            <select id="routeStartSelect" class="rounded-lg border border-blue-300 bg-white px-2 py-1.5 text-[11px] font-medium text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500">
               <option value="gps">起點：目前位置（GPS）</option>
               <option value="station">起點：草屯消防分隊</option>
-              <option value="first">起點：範圍內第一點</option>
+              <option value="first">起點：範圍內第一號</option>
             </select>
-            <label class="inline-flex items-center gap-1 text-[11px] font-medium text-slate-700 cursor-pointer select-none shrink-0">
-              <input id="chkRouteOnlyPending" type="checkbox" checked class="rounded border-slate-300 text-blue-600 focus:ring-blue-500" />
-              <span>只排未訪查</span>
-            </label>
           </div>
 
           <div class="flex items-center justify-between gap-2">
+            <label class="inline-flex items-center gap-1 text-[11px] font-medium text-slate-700 cursor-pointer select-none">
+              <input id="chkRouteOnlyPending" type="checkbox" checked class="rounded border-slate-300 text-blue-600 focus:ring-blue-500" />
+              <span>只排未訪查</span>
+            </label>
             <label class="inline-flex items-center gap-1 text-[11px] font-medium text-slate-700 cursor-pointer select-none">
               <input id="chkRouteKeepPrev" type="checkbox" checked class="rounded border-slate-300 text-blue-600 focus:ring-blue-500" />
               <span>疊加多條路線（自動換色）</span>
@@ -204,7 +208,7 @@
           </div>
 
           <button type="button" id="btnPlanRange" class="w-full py-2 px-3 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold shadow-sm transition">
-            🧭 開始規劃最順路線
+            🧭 開始規劃路線
           </button>
 
           <!-- Multi-Route Results Container -->
@@ -377,6 +381,7 @@
     const elRoutePanelBody = document.getElementById('routePanelBody');
     const elRoutePanelArrow = document.getElementById('routePanelArrow');
     const elRouteRangeInput = document.getElementById('routeRangeInput');
+    const elRouteOrderSelect = document.getElementById('routeOrderSelect');
     const elRouteStartSelect = document.getElementById('routeStartSelect');
     const elChkRouteOnlyPending = document.getElementById('chkRouteOnlyPending');
     const elChkRouteKeepPrev = document.getElementById('chkRouteKeepPrev');
@@ -739,7 +744,55 @@
         ? order.slice(1).map(idx => nodes[idx])
         : order.map(idx => nodes[idx]);
 
-      return { ordered: orderedStops, distanceKm: totalKm, durationMin: null, geometry: null, engine: 'local' };
+      return { ordered: orderedStops, distanceKm: totalKm, durationMin: null, geometry: null, engine: 'local', orderMode: 'optimize' };
+    }
+
+    function solveLocalFixedRoute(stops, startOrigin) {
+      const ordered = stops.slice().sort((a, b) => Number(a.id) - Number(b.id));
+      const nodes = startOrigin ? [startOrigin, ...ordered] : ordered;
+      let totalKm = 0;
+      for (let i = 0; i < nodes.length - 1; i++) {
+        totalKm += haversineKm(nodes[i], nodes[i + 1]);
+      }
+      return { ordered, distanceKm: totalKm, durationMin: null, geometry: null, engine: 'local', orderMode: 'id_asc' };
+    }
+
+    async function solveOsrmFixedRoute(stops, startOrigin) {
+      const ordered = stops.slice().sort((a, b) => Number(a.id) - Number(b.id));
+      const nodes = startOrigin ? [startOrigin, ...ordered] : ordered;
+      if (nodes.length < 2) {
+        return { ordered, distanceKm: 0, durationMin: 0, geometry: null, engine: 'local', orderMode: 'id_asc' };
+      }
+      if (nodes.length > 50) {
+        throw new Error('點數超過 50 處，改用本機計算');
+      }
+
+      const coords = nodes.map(p => `${p.lng},${p.lat}`).join(';');
+      const url = `https://router.project-osrm.org/route/v1/driving/${coords}?overview=full&geometries=geojson`;
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 8000);
+      try {
+        const resp = await fetch(url, { signal: controller.signal });
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        const data = await resp.json();
+        if (data.code !== 'Ok' || !data.routes || !data.routes.length) {
+          throw new Error(data.message || 'OSRM 無回傳路線');
+        }
+        const route = data.routes[0];
+        const latlngs = route.geometry && route.geometry.coordinates
+          ? route.geometry.coordinates.map(c => [c[1], c[0]])
+          : null;
+        return {
+          ordered,
+          distanceKm: (route.distance || 0) / 1000,
+          durationMin: Math.round((route.duration || 0) / 60),
+          geometry: latlngs,
+          engine: 'osrm',
+          orderMode: 'id_asc'
+        };
+      } finally {
+        clearTimeout(timer);
+      }
     }
 
     async function solveOsrmTrip(stops, startOrigin) {
@@ -776,7 +829,8 @@
           distanceKm: (trip.distance || 0) / 1000,
           durationMin: Math.round((trip.duration || 0) / 60),
           geometry: latlngs,
-          engine: 'osrm'
+          engine: 'osrm',
+          orderMode: 'optimize'
         };
       } finally {
         clearTimeout(timer);
@@ -837,7 +891,8 @@
         card.className = 'rounded-lg border bg-white p-2 space-y-1.5 shadow-sm';
         card.style.borderColor = entry.color;
 
-        const engineLabel = entry.result.engine === 'osrm' ? 'OSRM 道路' : '本機演算法';
+        const modeLabel = entry.result.orderMode === 'id_asc' ? '依編號順序' : '最順路';
+        const engineLabel = entry.result.engine === 'osrm' ? '實際道路' : '直線預估';
         const distText = entry.result.distanceKm ? `${entry.result.distanceKm.toFixed(1)} km` : '';
         const durText = entry.result.durationMin !== null ? `・約 ${entry.result.durationMin} 分` : '';
 
@@ -849,7 +904,7 @@
               <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${entry.color}"></span>
               <span class="text-[11px] font-extrabold text-slate-800 truncate">${escapeHtml(entry.label)}（${escapeHtml(entry.rangeText)}）</span>
             </div>
-            <div class="text-[10px] text-slate-500 mt-0.5">${entry.result.ordered.length} 站${distText ? '｜' + distText : ''}${durText}・${engineLabel}</div>
+            <div class="text-[10px] text-slate-500 mt-0.5">${modeLabel}｜${entry.result.ordered.length} 站${distText ? '｜' + distText : ''}${durText}（${engineLabel}）</div>
           </div>
           <div class="flex items-center gap-1 shrink-0">
             <button type="button" data-act="fit" class="px-1.5 py-0.5 rounded bg-slate-100 hover:bg-slate-200 text-[10px] font-semibold text-slate-700">定位</button>
@@ -1110,20 +1165,25 @@
       const origRangeText = elBtnPlanRange.textContent;
       elBtnPlanRange.textContent = '規劃中...';
 
+      const orderMode = elRouteOrderSelect.value;
       try {
         let result;
         try {
-          result = await solveOsrmTrip(targets, startOrigin);
+          result = orderMode === 'id_asc'
+            ? await solveOsrmFixedRoute(targets, startOrigin)
+            : await solveOsrmTrip(targets, startOrigin);
         } catch (osrmErr) {
-          result = solveLocalRoute(targets, startOrigin);
+          result = orderMode === 'id_asc'
+            ? solveLocalFixedRoute(targets, startOrigin)
+            : solveLocalRoute(targets, startOrigin);
           if (targets.length > 50) {
-            warnings.push('點位超過 50 處，已改用本機演算法');
+            warnings.push('點位超過 50 處，已改用本機計算');
           } else {
-            warnings.push('OSRM 道路伺服器忙碌或無網路，已自動切換本機順路演算法');
+            warnings.push('道路伺服器忙碌或無網路，已自動切換本機計算');
           }
         }
         const label = addPlannedRoute(result, startOrigin, warnings, elRouteRangeInput.value.trim());
-        showToast(`${label} 規劃完成：共 ${result.ordered.length} 站`);
+        showToast(`${label} 規劃完成（${orderMode === 'id_asc' ? '依編號順序' : '最順路'}）：共 ${result.ordered.length} 站`);
       } finally {
         elBtnPlanRange.disabled = false;
         elBtnPlanRange.textContent = origRangeText;
