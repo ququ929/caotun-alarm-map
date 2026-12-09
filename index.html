@@ -2,7 +2,8 @@
 <html lang="zh-Hant-TW">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#0f172a" />
   <!-- 隱藏類網頁：不讓搜尋引擎收錄 -->
   <meta name="robots" content="noindex, nofollow" />
   <title>草屯鎮 115 年住警器舊換新｜各里別官方門牌互動地圖</title>
@@ -13,19 +14,44 @@
     html, body {
       margin: 0;
       padding: 0;
+      width: 100%;
       height: 100%;
+      height: 100dvh;
       font-family: "Inter", "Noto Sans TC", "Microsoft JhengHei", system-ui, sans-serif;
-      background-color: #f8fafc;
+      background-color: #0f172a;
       overflow: hidden;
+      overscroll-behavior: none;
+    }
+    body {
+      position: fixed;
+      inset: 0;
+    }
+    #topBar {
+      padding-top: calc(8px + env(safe-area-inset-top, 0px)) !important;
+      padding-bottom: 8px;
+      min-height: calc(56px + env(safe-area-inset-top, 0px));
     }
     #map {
+      position: absolute;
+      inset: 0;
       width: 100%;
-      height: calc(100vh - 56px);
-      min-height: 500px;
+      height: 100%;
       z-index: 1;
     }
-    body.screenshot-mode #map {
-      height: 100vh;
+    button, select, a, label {
+      touch-action: manipulation;
+    }
+    @media (max-width: 767px) {
+      /* 避免 iOS Safari 點擊小於 16px 的輸入框時自動縮放網頁導致版面偏移 */
+      input[type="text"] {
+        font-size: 16px !important;
+      }
+    }
+    #btnExitScreenshot {
+      top: calc(12px + env(safe-area-inset-top, 0px));
+    }
+    #mapLegend {
+      bottom: calc(18px + env(safe-area-inset-bottom, 0px));
     }
     .pin-label {
       background: rgba(15, 23, 42, 0.82);
@@ -87,10 +113,10 @@
     }
   </style>
 </head>
-<body class="text-slate-800 flex flex-col h-screen">
+<body class="text-slate-800 flex flex-col">
 
   <!-- Top Toolbar -->
-  <header id="topBar" class="h-14 bg-slate-900 text-white px-2 sm:px-4 flex items-center justify-between gap-1.5 sm:gap-2 shrink-0 shadow-md z-30">
+  <header id="topBar" class="bg-slate-900 text-white px-2 sm:px-4 pb-2 pt-2 flex items-center justify-between gap-1.5 sm:gap-2 shrink-0 shadow-md relative z-[1200]">
     <div class="flex items-center gap-2 shrink-0 md:min-w-0 md:shrink">
       <button type="button" id="btnToggleSidebar" class="md:hidden inline-flex items-center justify-center w-9 h-9 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-100 shrink-0" title="開啟或收合里別選單">
         ☰
@@ -124,10 +150,13 @@
   </header>
 
   <!-- Main Workspace -->
-  <div class="flex-1 flex relative overflow-hidden">
+  <div class="flex-1 flex relative overflow-hidden min-h-0 bg-slate-100">
+
+    <!-- Mobile Sidebar Backdrop -->
+    <div id="sidebarBackdrop" class="hidden md:hidden absolute inset-0 bg-slate-900/40 z-[1050]"></div>
 
     <!-- Sidebar -->
-    <aside id="sidebar" class="w-80 max-w-[88vw] bg-white border-r border-slate-200 flex flex-col shrink-0 z-20 absolute md:relative inset-y-0 left-0 transform -translate-x-full md:translate-x-0 transition-transform duration-200 shadow-lg md:shadow-none overflow-y-auto custom-scroll">
+    <aside id="sidebar" class="w-80 max-w-[88vw] bg-white border-r border-slate-200 flex flex-col shrink-0 z-[1100] absolute md:relative inset-y-0 left-0 transform -translate-x-full md:translate-x-0 transition-transform duration-200 shadow-lg md:shadow-none overflow-y-auto custom-scroll">
       <!-- Village Summary Header -->
       <div class="p-3 border-b border-slate-200 bg-slate-50 space-y-2.5">
         <div class="flex items-center justify-between gap-2">
@@ -247,7 +276,7 @@
     </aside>
 
     <!-- Map Area -->
-    <main class="flex-1 relative bg-slate-200">
+    <main class="flex-1 relative bg-slate-200 min-h-0">
       <div id="map"></div>
 
       <!-- Floating Village Header Badge (ultra-compact on mobile so it never blocks map!) -->
@@ -282,7 +311,7 @@
       </div>
 
       <!-- Toast Notification -->
-      <div id="toast" class="hidden absolute bottom-5 left-1/2 -translate-x-1/2 z-[600] bg-slate-900 text-white text-xs font-medium px-4 py-2 rounded-full shadow-lg"></div>
+      <div id="toast" class="hidden absolute bottom-5 left-1/2 -translate-x-1/2 z-[1300] bg-slate-900 text-white text-xs font-medium px-4 py-2 rounded-full shadow-lg"></div>
     </main>
   </div>
 
@@ -375,6 +404,7 @@
     const elUnmatchedList = document.getElementById('unmatchedList');
     const elUnmatchedArrow = document.getElementById('unmatchedArrow');
     const elSidebar = document.getElementById('sidebar');
+    const elSidebarBackdrop = document.getElementById('sidebarBackdrop');
     const elTopBar = document.getElementById('topBar');
     const elBtnExitScreenshot = document.getElementById('btnExitScreenshot');
     const elToast = document.getElementById('toast');
@@ -560,7 +590,7 @@
               map.setView([p.lat, p.lng], Math.max(map.getZoom(), 17), { animate: true });
               m.openPopup();
               // Auto-close mobile drawer
-              elSidebar.classList.add('-translate-x-full');
+              setSidebarOpen(false);
             }
           });
           frag.appendChild(item);
@@ -1064,7 +1094,7 @@
         btnFocus.addEventListener('click', () => {
           map.setView([p.lat, p.lng], Math.max(map.getZoom(), 17), { animate: true });
           routeMarkers[idx].openPopup();
-          elSidebar.classList.add('-translate-x-full');
+          setSidebarOpen(false);
         });
 
         const navLink = document.createElement('a');
@@ -1177,6 +1207,11 @@
         elBtnPlanRange.disabled = false;
         elBtnPlanRange.textContent = origRangeText;
       }
+    }
+
+    function setSidebarOpen(open) {
+      elSidebar.classList.toggle('-translate-x-full', !open);
+      elSidebarBackdrop.classList.toggle('hidden', !open);
     }
 
     function setRoutePanelOpen(open) {
@@ -1332,7 +1367,12 @@
     });
 
     document.getElementById('btnToggleSidebar').addEventListener('click', () => {
-      elSidebar.classList.toggle('-translate-x-full');
+      const isClosed = elSidebar.classList.contains('-translate-x-full');
+      setSidebarOpen(isClosed);
+    });
+
+    elSidebarBackdrop.addEventListener('click', () => {
+      setSidebarOpen(false);
     });
 
     document.getElementById('btnOnlyPending').addEventListener('click', () => {
@@ -1382,9 +1422,11 @@
     });
 
     document.getElementById('btnOpenRoutePanel').addEventListener('click', () => {
-      elSidebar.classList.remove('-translate-x-full');
+      setSidebarOpen(true);
       setRoutePanelOpen(true);
-      setTimeout(() => elRouteRangeInput.focus(), 180);
+      if (window.innerWidth >= 768) {
+        setTimeout(() => elRouteRangeInput.focus(), 180);
+      }
     });
 
     elBtnPlanRange.addEventListener('click', () => runRoutePlanner('range'));
@@ -1396,8 +1438,17 @@
       if (e.key === 'Enter') runRoutePlanner('range');
     });
 
-    window.addEventListener('resize', () => {
+    function syncViewportLayout() {
+      window.scrollTo(0, 0);
       map.invalidateSize();
+    }
+
+    window.addEventListener('resize', syncViewportLayout);
+    if (window.visualViewport) {
+      window.visualViewport.addEventListener('resize', syncViewportLayout);
+    }
+    [elSearchInput, elRouteRangeInput].forEach(inp => {
+      inp.addEventListener('blur', () => setTimeout(syncViewportLayout, 100));
     });
 
     // Init
