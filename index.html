@@ -228,7 +228,7 @@
     const villagePending = {};
     POINTS_DATA.forEach(p => {
       villageCounts[p.li] = (villageCounts[p.li] || 0) + 1;
-      if (p.status === '未訪查' || p.status === '不在家/查無此人') {
+      if (p.status === '未訪查') {
         villagePending[p.li] = (villagePending[p.li] || 0) + 1;
       }
     });
@@ -433,7 +433,7 @@
       // Update Badges
       elVisibleCountBadge.textContent = `${filtered.length} 處`;
       elBadgeLiName.textContent = state.selectedLi === 'ALL' ? '草屯鎮 全部 23 里' : `草屯鎮 ${state.selectedLi}`;
-      const pendingInView = filtered.filter(p => p.status === '未訪查' || p.status === '不在家/查無此人').length;
+      const pendingInView = filtered.filter(p => p.status === '未訪查').length;
       elBadgeStats.textContent = `顯示 ${filtered.length} 處（待訪查 ${pendingInView} 處）`;
       elBadgeStatsMobile.textContent = `${filtered.length}處`;
 
@@ -653,9 +653,9 @@
     });
 
     document.getElementById('btnOnlyPending').addEventListener('click', () => {
-      state.activeStatuses = new Set(['未訪查', '不在家/查無此人']);
+      state.activeStatuses = new Set(['未訪查']);
       renderAll(true);
-      showToast('已篩選：只顯示未訪查與不在家地點');
+      showToast('已篩選：只顯示尚未去過的地點');
     });
 
     document.getElementById('btnResetFilters').addEventListener('click', () => {
