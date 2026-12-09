@@ -196,19 +196,24 @@
             </label>
           </div>
 
+          <div class="flex items-center justify-between gap-2">
+            <label class="inline-flex items-center gap-1 text-[11px] font-medium text-slate-700 cursor-pointer select-none">
+              <input id="chkRouteKeepPrev" type="checkbox" checked class="rounded border-slate-300 text-blue-600 focus:ring-blue-500" />
+              <span>疊加多條路線（自動換色）</span>
+            </label>
+          </div>
+
           <button type="button" id="btnPlanRange" class="w-full py-2 px-3 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold shadow-sm transition">
             🧭 開始規劃最順路線
           </button>
 
-          <!-- Route Result Box -->
-          <div id="routeResultBox" class="hidden rounded-lg border border-blue-200 bg-white p-2.5 space-y-2">
-            <div class="flex items-center justify-between gap-2">
-              <div id="routeSummary" class="text-[11px] font-bold text-slate-800 leading-snug"></div>
-              <button type="button" id="btnClearRoute" class="text-[11px] font-semibold text-slate-500 hover:text-red-600 shrink-0">清除</button>
+          <!-- Multi-Route Results Container -->
+          <div id="routeResultBox" class="hidden space-y-2">
+            <div class="flex items-center justify-between px-0.5">
+              <span id="routeCountLabel" class="text-[11px] font-bold text-slate-700">已規劃路線</span>
+              <button type="button" id="btnClearRoute" class="text-[11px] font-semibold text-red-600 hover:text-red-700">全部清除</button>
             </div>
-            <div id="routeWarning" class="hidden text-[10px] text-amber-700 bg-amber-50 border border-amber-200 rounded px-2 py-1"></div>
-            <div id="routeGmapChunks" class="flex flex-wrap gap-1.5"></div>
-            <div id="routeStopList" class="max-h-40 overflow-y-auto custom-scroll divide-y divide-slate-100 border-t border-slate-100 pt-1"></div>
+            <div id="routeCardsContainer" class="space-y-2 max-h-64 overflow-y-auto custom-scroll pr-0.5"></div>
           </div>
         </div>
       </div>
@@ -374,12 +379,21 @@
     const elRouteRangeInput = document.getElementById('routeRangeInput');
     const elRouteStartSelect = document.getElementById('routeStartSelect');
     const elChkRouteOnlyPending = document.getElementById('chkRouteOnlyPending');
+    const elChkRouteKeepPrev = document.getElementById('chkRouteKeepPrev');
     const elBtnPlanRange = document.getElementById('btnPlanRange');
     const elRouteResultBox = document.getElementById('routeResultBox');
-    const elRouteSummary = document.getElementById('routeSummary');
-    const elRouteWarning = document.getElementById('routeWarning');
-    const elRouteGmapChunks = document.getElementById('routeGmapChunks');
-    const elRouteStopList = document.getElementById('routeStopList');
+    const elRouteCountLabel = document.getElementById('routeCountLabel');
+    const elRouteCardsContainer = document.getElementById('routeCardsContainer');
+    const ROUTE_PALETTE = [
+      { name: '藍', hex: '#1d4ed8' },
+      { name: '紫', hex: '#7c3aed' },
+      { name: '綠', hex: '#059669' },
+      { name: '橘', hex: '#ea580c' },
+      { name: '桃', hex: '#db2777' },
+      { name: '青', hex: '#0891b2' }
+    ];
+    let plannedRoutes = [];
+    let routeSeq = 0;
 
     let toastTimer = null;
     function showToast(msg) {
@@ -572,12 +586,14 @@
       }
     }
 
-    function buildPointPopupHtml(p, stepIndex) {
+    function buildPointPopupHtml(p, stepIndex, routeColor, routeLabel) {
       const color = getStatusColor(p.status);
       const navUrl = `https://www.google.com/maps/dir/?api=1&destination=${p.lat},${p.lng}&travelmode=driving`;
       const viewUrl = `https://www.google.com/maps/search/?api=1&query=${p.lat},${p.lng}`;
+      const badgeBg = routeColor || '#1d4ed8';
+      const stepText = routeLabel ? `${escapeHtml(routeLabel)}・第 ${stepIndex} 站` : `第 ${stepIndex} 站`;
       const stepBadge = stepIndex
-        ? `<div style="margin-bottom:5px;"><span style="display:inline-block;font-size:11px;font-weight:800;padding:1px 8px;border-radius:9999px;background:#1d4ed8;color:#fff;">第 ${stepIndex} 站</span></div>`
+        ? `<div style="margin-bottom:5px;"><span style="display:inline-block;font-size:11px;font-weight:800;padding:1px 8px;border-radius:9999px;background:${badgeBg};color:#fff;">${stepText}</span></div>`
         : '';
       return `
         <div style="min-width:220px;">
@@ -768,13 +784,30 @@
     }
 
     function clearRoute() {
+      plannedRoutes.forEach(r => {
+        if (r.layer) routeLayer.removeLayer(r.layer);
+      });
+      plannedRoutes = [];
+      routeSeq = 0;
       routeLayer.clearLayers();
       elRouteResultBox.classList.add('hidden');
-      elRouteSummary.textContent = '';
-      elRouteWarning.classList.add('hidden');
-      elRouteWarning.textContent = '';
-      elRouteGmapChunks.innerHTML = '';
-      elRouteStopList.innerHTML = '';
+      elRouteCardsContainer.innerHTML = '';
+    }
+
+    function removeSingleRoute(routeId) {
+      const idx = plannedRoutes.findIndex(r => r.id === routeId);
+      if (idx === -1) return;
+      const removed = plannedRoutes[idx];
+      if (removed.layer) routeLayer.removeLayer(removed.layer);
+      plannedRoutes.splice(idx, 1);
+      if (plannedRoutes.length === 0) {
+        routeSeq = 0;
+        elRouteResultBox.classList.add('hidden');
+        elRouteCardsContainer.innerHTML = '';
+      } else {
+        renderRouteCards();
+      }
+      showToast(`已移除 ${removed.label}`);
     }
 
     function buildGmapMultiStopUrl(stopsSlice, originPoint) {
@@ -794,8 +827,146 @@
       return `https://www.google.com/maps/dir/?${params.toString()}`;
     }
 
-    function renderRouteResult(result, startOrigin, warnings) {
-      routeLayer.clearLayers();
+    function renderRouteCards() {
+      elRouteCountLabel.textContent = `已規劃路線（共 ${plannedRoutes.length} 條）`;
+      elRouteCardsContainer.innerHTML = '';
+
+      // 最新規劃的路線顯示在最上方
+      plannedRoutes.slice().reverse().forEach(entry => {
+        const card = document.createElement('div');
+        card.className = 'rounded-lg border bg-white p-2 space-y-1.5 shadow-sm';
+        card.style.borderColor = entry.color;
+
+        const engineLabel = entry.result.engine === 'osrm' ? 'OSRM 道路' : '本機演算法';
+        const distText = entry.result.distanceKm ? `${entry.result.distanceKm.toFixed(1)} km` : '';
+        const durText = entry.result.durationMin !== null ? `・約 ${entry.result.durationMin} 分` : '';
+
+        const header = document.createElement('div');
+        header.className = 'flex items-start justify-between gap-1.5';
+        header.innerHTML = `
+          <div class="min-w-0 flex-1">
+            <div class="flex items-center gap-1.5">
+              <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${entry.color}"></span>
+              <span class="text-[11px] font-extrabold text-slate-800 truncate">${escapeHtml(entry.label)}（${escapeHtml(entry.rangeText)}）</span>
+            </div>
+            <div class="text-[10px] text-slate-500 mt-0.5">${entry.result.ordered.length} 站${distText ? '｜' + distText : ''}${durText}・${engineLabel}</div>
+          </div>
+          <div class="flex items-center gap-1 shrink-0">
+            <button type="button" data-act="fit" class="px-1.5 py-0.5 rounded bg-slate-100 hover:bg-slate-200 text-[10px] font-semibold text-slate-700">定位</button>
+            <button type="button" data-act="del" class="px-1.5 py-0.5 rounded bg-red-50 hover:bg-red-100 text-[10px] font-semibold text-red-600">刪除</button>
+          </div>
+        `;
+        header.querySelector('[data-act="fit"]').addEventListener('click', () => {
+          if (entry.boundsPts.length > 0) {
+            map.fitBounds(L.latLngBounds(entry.boundsPts), { padding: [50, 50], maxZoom: 18 });
+            elSidebar.classList.add('-translate-x-full');
+          }
+        });
+        header.querySelector('[data-act="del"]').addEventListener('click', () => removeSingleRoute(entry.id));
+        card.appendChild(header);
+
+        if (entry.warnings && entry.warnings.length > 0) {
+          const warn = document.createElement('div');
+          warn.className = 'text-[10px] text-amber-700 bg-amber-50 border border-amber-200 rounded px-2 py-1';
+          warn.textContent = entry.warnings.join('；');
+          card.appendChild(warn);
+        }
+
+        // Google Maps 分段導航按鈕（使用該路線專屬色）
+        const chunksWrap = document.createElement('div');
+        chunksWrap.className = 'flex flex-wrap gap-1';
+        const CHUNK_SIZE = 9;
+        const ordered = entry.result.ordered;
+        for (let i = 0; i < ordered.length; i += CHUNK_SIZE) {
+          const slice = ordered.slice(i, i + CHUNK_SIZE);
+          const segIdx = Math.floor(i / CHUNK_SIZE) + 1;
+          let segOrigin = null;
+          if (i === 0) {
+            segOrigin = (entry.startOrigin && !entry.startOrigin.isGps) ? entry.startOrigin : null;
+          } else {
+            segOrigin = ordered[i - 1];
+          }
+          const a = document.createElement('a');
+          a.href = buildGmapMultiStopUrl(slice, segOrigin);
+          a.target = '_blank';
+          a.rel = 'noopener noreferrer';
+          a.className = 'inline-flex items-center gap-1 px-2 py-1 rounded-md text-white text-[10px] font-semibold transition opacity-95 hover:opacity-100';
+          a.style.background = entry.color;
+          const fromN = i + 1;
+          const toN = i + slice.length;
+          a.textContent = ordered.length <= CHUNK_SIZE
+            ? `🚗 導航（1–${toN} 站）`
+            : `🚗 第 ${segIdx} 段（${fromN}–${toN} 站）`;
+          chunksWrap.appendChild(a);
+        }
+        card.appendChild(chunksWrap);
+
+        // 展開／收合站點清單
+        const toggleBtn = document.createElement('button');
+        toggleBtn.type = 'button';
+        toggleBtn.className = 'w-full text-left text-[10px] font-semibold text-slate-500 hover:text-slate-800 pt-0.5 flex items-center justify-between';
+        toggleBtn.innerHTML = `<span>站點順序明細</span><span>${entry.expanded ? '收合 ▲' : '展開 ▼'}</span>`;
+
+        const stopList = document.createElement('div');
+        stopList.className = `${entry.expanded ? '' : 'hidden '}max-h-36 overflow-y-auto custom-scroll divide-y divide-slate-100 border-t border-slate-100 pt-1`;
+        ordered.forEach((p, idx) => {
+          const stepNum = idx + 1;
+          const row = document.createElement('div');
+          row.className = 'flex items-center justify-between gap-1.5 py-1';
+
+          const btnFocus = document.createElement('button');
+          btnFocus.type = 'button';
+          btnFocus.className = 'flex items-center gap-1.5 min-w-0 flex-1 text-left hover:text-blue-700 transition';
+          btnFocus.innerHTML = `
+            <span class="w-4 h-4 rounded-full text-white text-[9px] font-bold inline-flex items-center justify-center shrink-0" style="background:${entry.color}">${stepNum}</span>
+            <span class="text-[11px] font-semibold text-slate-800 truncate">#${escapeHtml(p.id)} ${escapeHtml(p.addr.replace(/^草屯鎮/, ''))}</span>
+          `;
+          btnFocus.addEventListener('click', () => {
+            map.setView([p.lat, p.lng], Math.max(map.getZoom(), 17), { animate: true });
+            entry.markers[idx].openPopup();
+            elSidebar.classList.add('-translate-x-full');
+          });
+
+          const navLink = document.createElement('a');
+          navLink.href = `https://www.google.com/maps/dir/?api=1&destination=${p.lat},${p.lng}&travelmode=driving`;
+          navLink.target = '_blank';
+          navLink.rel = 'noopener noreferrer';
+          navLink.className = 'px-1.5 py-0.5 rounded bg-slate-100 hover:bg-slate-200 text-[10px] font-semibold shrink-0';
+          navLink.style.color = entry.color;
+          navLink.textContent = '導航';
+
+          row.appendChild(btnFocus);
+          row.appendChild(navLink);
+          stopList.appendChild(row);
+        });
+
+        toggleBtn.addEventListener('click', () => {
+          entry.expanded = !entry.expanded;
+          stopList.classList.toggle('hidden', !entry.expanded);
+          toggleBtn.querySelector('span:last-child').textContent = entry.expanded ? '收合 ▲' : '展開 ▼';
+        });
+
+        card.appendChild(toggleBtn);
+        card.appendChild(stopList);
+        elRouteCardsContainer.appendChild(card);
+      });
+
+      elRouteResultBox.classList.remove('hidden');
+    }
+
+    function addPlannedRoute(result, startOrigin, warnings, rangeText) {
+      if (!elChkRouteKeepPrev.checked) {
+        clearRoute();
+      } else {
+        // 收合先前路線的明細，保持畫面俐落
+        plannedRoutes.forEach(r => { r.expanded = false; });
+      }
+
+      routeSeq++;
+      const palette = ROUTE_PALETTE[(routeSeq - 1) % ROUTE_PALETTE.length];
+      const color = palette.hex;
+      const label = `路線 ${routeSeq}`;
+      const subLayer = L.layerGroup().addTo(routeLayer);
       const ordered = result.ordered;
       const boundsPts = [];
 
@@ -808,123 +979,68 @@
           ];
 
       if (lineCoords.length > 1) {
-        // 白色外框讓深藍線在地圖上更清楚
-        L.polyline(lineCoords, { color: '#ffffff', weight: 7, opacity: 0.85 }).addTo(routeLayer);
+        L.polyline(lineCoords, { color: '#ffffff', weight: 7, opacity: 0.85 }).addTo(subLayer);
         L.polyline(lineCoords, {
-          color: '#1d4ed8',
+          color: color,
           weight: 4,
           opacity: 0.92,
           dashArray: result.engine === 'osrm' ? null : '8 6'
-        }).addTo(routeLayer);
+        }).addTo(subLayer);
       }
 
       // 起點標記
       if (startOrigin) {
         const startIcon = L.divIcon({
           className: '',
-          html: '<div class="route-start-pin">起</div>',
+          html: `<div class="route-start-pin" style="border-color:#fff;">起</div>`,
           iconSize: [26, 26],
           iconAnchor: [13, 13]
         });
         L.marker([startOrigin.lat, startOrigin.lng], { icon: startIcon, zIndexOffset: 900 })
-          .bindPopup(`<strong>出發起點</strong><br/>${escapeHtml(startOrigin.name)}`)
-          .addTo(routeLayer);
+          .bindPopup(`<strong>${escapeHtml(label)} 出發起點</strong><br/>${escapeHtml(startOrigin.name)}`)
+          .addTo(subLayer);
         boundsPts.push([startOrigin.lat, startOrigin.lng]);
       }
 
-      // 各站編號標記
+      // 各站編號標記（使用路線專屬色）
       const routeMarkers = [];
       ordered.forEach((p, idx) => {
         const stepNum = idx + 1;
         const icon = L.divIcon({
           className: '',
-          html: `<div class="route-step-pin">${stepNum}</div>`,
+          html: `<div class="route-step-pin" style="background:${color};">${stepNum}</div>`,
           iconSize: [24, 24],
           iconAnchor: [12, 12]
         });
         const m = L.marker([p.lat, p.lng], { icon, zIndexOffset: 800 + (ordered.length - idx) })
-          .bindPopup(buildPointPopupHtml(p, stepNum))
-          .addTo(routeLayer);
+          .bindPopup(buildPointPopupHtml(p, stepNum, color, label))
+          .addTo(subLayer);
         routeMarkers.push(m);
         boundsPts.push([p.lat, p.lng]);
       });
 
-      if (boundsPts.length > 0) {
-        map.fitBounds(L.latLngBounds(boundsPts), { padding: [50, 50], maxZoom: 18 });
-      }
-
-      // 摘要資訊
-      const engineLabel = result.engine === 'osrm' ? 'OSRM 實際道路' : '本機順路演算法';
-      const distText = result.distanceKm ? `約 ${result.distanceKm.toFixed(1)} 公里` : '';
-      const durText = result.durationMin !== null ? `・約 ${result.durationMin} 分鐘` : '';
-      elRouteSummary.textContent = `共 ${ordered.length} 站${distText ? '｜' + distText : ''}${durText}（${engineLabel}）`;
-
-      if (warnings && warnings.length > 0) {
-        elRouteWarning.textContent = warnings.join('；');
-        elRouteWarning.classList.remove('hidden');
-      } else {
-        elRouteWarning.classList.add('hidden');
-      }
-
-      // Google Maps 分段導航（每段最多 9 站）
-      elRouteGmapChunks.innerHTML = '';
-      const CHUNK_SIZE = 9;
-      for (let i = 0; i < ordered.length; i += CHUNK_SIZE) {
-        const slice = ordered.slice(i, i + CHUNK_SIZE);
-        const segIdx = Math.floor(i / CHUNK_SIZE) + 1;
-        let segOrigin = null;
-        if (i === 0) {
-          // 若選 GPS 起點，留空讓 Google Maps 直接以當下位置開始導航
-          segOrigin = (startOrigin && !startOrigin.isGps) ? startOrigin : null;
-        } else {
-          segOrigin = ordered[i - 1];
-        }
-        const a = document.createElement('a');
-        a.href = buildGmapMultiStopUrl(slice, segOrigin);
-        a.target = '_blank';
-        a.rel = 'noopener noreferrer';
-        a.className = 'inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold transition';
-        const fromN = i + 1;
-        const toN = i + slice.length;
-        a.textContent = ordered.length <= CHUNK_SIZE
-          ? `🚗 Google Maps 導航（1–${toN} 站）`
-          : `🚗 第 ${segIdx} 段導航（${fromN}–${toN} 站）`;
-        elRouteGmapChunks.appendChild(a);
-      }
-
-      // 順路清單
-      elRouteStopList.innerHTML = '';
-      ordered.forEach((p, idx) => {
-        const stepNum = idx + 1;
-        const row = document.createElement('div');
-        row.className = 'flex items-center justify-between gap-1.5 py-1.5';
-
-        const btnFocus = document.createElement('button');
-        btnFocus.type = 'button';
-        btnFocus.className = 'flex items-center gap-1.5 min-w-0 flex-1 text-left hover:text-blue-700 transition';
-        btnFocus.innerHTML = `
-          <span class="w-5 h-5 rounded-full bg-blue-600 text-white text-[10px] font-bold inline-flex items-center justify-center shrink-0">${stepNum}</span>
-          <span class="text-[11px] font-semibold text-slate-800 truncate">#${escapeHtml(p.id)} ${escapeHtml(p.addr.replace(/^草屯鎮/, ''))}</span>
-        `;
-        btnFocus.addEventListener('click', () => {
-          map.setView([p.lat, p.lng], Math.max(map.getZoom(), 17), { animate: true });
-          routeMarkers[idx].openPopup();
-          elSidebar.classList.add('-translate-x-full');
-        });
-
-        const navLink = document.createElement('a');
-        navLink.href = `https://www.google.com/maps/dir/?api=1&destination=${p.lat},${p.lng}&travelmode=driving`;
-        navLink.target = '_blank';
-        navLink.rel = 'noopener noreferrer';
-        navLink.className = 'px-1.5 py-0.5 rounded bg-slate-100 hover:bg-blue-100 text-[10px] font-semibold text-blue-700 shrink-0';
-        navLink.textContent = '導航';
-
-        row.appendChild(btnFocus);
-        row.appendChild(navLink);
-        elRouteStopList.appendChild(row);
+      plannedRoutes.push({
+        id: routeSeq,
+        label,
+        color,
+        rangeText,
+        result,
+        startOrigin,
+        warnings,
+        layer: subLayer,
+        markers: routeMarkers,
+        boundsPts,
+        expanded: true
       });
 
-      elRouteResultBox.classList.remove('hidden');
+      // 縮放至涵蓋目前所有已規劃路線
+      const allBounds = plannedRoutes.flatMap(r => r.boundsPts);
+      if (allBounds.length > 0) {
+        map.fitBounds(L.latLngBounds(allBounds), { padding: [50, 50], maxZoom: 18 });
+      }
+
+      renderRouteCards();
+      return label;
     }
 
     async function runRoutePlanner(mode) {
@@ -1006,8 +1122,8 @@
             warnings.push('OSRM 道路伺服器忙碌或無網路，已自動切換本機順路演算法');
           }
         }
-        renderRouteResult(result, startOrigin, warnings);
-        showToast(`路線規劃完成：共 ${result.ordered.length} 站`);
+        const label = addPlannedRoute(result, startOrigin, warnings, elRouteRangeInput.value.trim());
+        showToast(`${label} 規劃完成：共 ${result.ordered.length} 站`);
       } finally {
         elBtnPlanRange.disabled = false;
         elBtnPlanRange.textContent = origRangeText;
