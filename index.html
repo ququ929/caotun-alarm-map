@@ -57,6 +57,34 @@
     .custom-scroll::-webkit-scrollbar-track {
       background: transparent;
     }
+    .route-step-pin {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      width: 24px;
+      height: 24px;
+      border-radius: 9999px;
+      background: #1d4ed8;
+      color: #ffffff;
+      border: 2px solid #ffffff;
+      font-size: 11px;
+      font-weight: 800;
+      box-shadow: 0 2px 6px rgba(15, 23, 42, 0.45);
+    }
+    .route-start-pin {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      width: 26px;
+      height: 26px;
+      border-radius: 9999px;
+      background: #059669;
+      color: #ffffff;
+      border: 2px solid #ffffff;
+      font-size: 11px;
+      font-weight: 800;
+      box-shadow: 0 2px 6px rgba(15, 23, 42, 0.45);
+    }
   </style>
 </head>
 <body class="text-slate-800 flex flex-col h-screen">
@@ -80,6 +108,10 @@
         <option value="nlsc_photo">國土測繪航照圖</option>
         <option value="arcgis_street">ArcGIS 街道圖 (備援)</option>
       </select>
+
+      <button type="button" id="btnOpenRoutePanel" class="px-2.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs sm:text-sm font-semibold transition">
+        🧭 <span class="hidden sm:inline">路線規劃</span><span class="sm:hidden">路線</span>
+      </button>
 
       <button type="button" id="btnFitBounds" class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs sm:text-sm font-medium transition">
         縮放全里
@@ -138,6 +170,52 @@
           </label>
         </div>
         <div id="statusChips" class="flex flex-wrap gap-1.5"></div>
+      </div>
+
+      <!-- Route Planner Panel -->
+      <div class="border-b border-slate-200 bg-blue-50/60">
+        <button type="button" id="btnToggleRoutePanel" class="w-full px-3 py-2 flex items-center justify-between text-xs font-bold text-blue-900 hover:bg-blue-100/60 transition">
+          <span>🧭 自動路線規劃（依順路排序）</span>
+          <span id="routePanelArrow" class="text-[10px] text-blue-700">展開 ▼</span>
+        </button>
+        <div id="routePanelBody" class="hidden px-3 pb-3 pt-1 space-y-2">
+          <div>
+            <label for="routeRangeInput" class="block text-[11px] font-semibold text-slate-600 mb-1">輸入編號範圍（可混用逗號與連字號）</label>
+            <input id="routeRangeInput" type="text" placeholder="例如：100-120 或 100-110, 115" class="w-full rounded-lg border border-blue-200 bg-white px-2.5 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-blue-500" />
+          </div>
+
+          <div class="flex items-center justify-between gap-2">
+            <select id="routeStartSelect" class="flex-1 rounded-lg border border-blue-200 bg-white px-2 py-1.5 text-[11px] font-medium text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500">
+              <option value="gps">起點：目前位置（GPS）</option>
+              <option value="station">起點：草屯消防分隊</option>
+              <option value="first">起點：範圍內第一點</option>
+            </select>
+            <label class="inline-flex items-center gap-1 text-[11px] font-medium text-slate-700 cursor-pointer select-none shrink-0">
+              <input id="chkRouteOnlyPending" type="checkbox" checked class="rounded border-slate-300 text-blue-600 focus:ring-blue-500" />
+              <span>只排未訪查</span>
+            </label>
+          </div>
+
+          <div class="grid grid-cols-2 gap-1.5">
+            <button type="button" id="btnPlanRange" class="py-1.5 px-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold transition">
+              規劃輸入編號
+            </button>
+            <button type="button" id="btnPlanFiltered" class="py-1.5 px-2 rounded-lg bg-white hover:bg-blue-50 border border-blue-300 text-blue-800 text-xs font-semibold transition">
+              規劃目前篩選
+            </button>
+          </div>
+
+          <!-- Route Result Box -->
+          <div id="routeResultBox" class="hidden rounded-lg border border-blue-200 bg-white p-2.5 space-y-2">
+            <div class="flex items-center justify-between gap-2">
+              <div id="routeSummary" class="text-[11px] font-bold text-slate-800 leading-snug"></div>
+              <button type="button" id="btnClearRoute" class="text-[11px] font-semibold text-slate-500 hover:text-red-600 shrink-0">清除</button>
+            </div>
+            <div id="routeWarning" class="hidden text-[10px] text-amber-700 bg-amber-50 border border-amber-200 rounded px-2 py-1"></div>
+            <div id="routeGmapChunks" class="flex flex-wrap gap-1.5"></div>
+            <div id="routeStopList" class="max-h-40 overflow-y-auto custom-scroll divide-y divide-slate-100 border-t border-slate-100 pt-1"></div>
+          </div>
+        </div>
       </div>
 
       <!-- KML Tools -->
@@ -269,8 +347,12 @@
 
     const markerLayer = L.layerGroup().addTo(map);
     const kmlOverlayLayer = L.layerGroup().addTo(map);
+    const routeLayer = L.layerGroup().addTo(map);
     let markerByKey = new Map();
     let lastFilteredPoints = [];
+    const CAOTUN_STATION = { name: '草屯消防分隊（碧山南路185號）', lat: 23.978029, lng: 120.676925 };
+    const POINT_BY_ID = new Map(POINTS_DATA.map(p => [String(p.id), p]));
+    const UNMATCHED_BY_ID = new Map(UNMATCHED_DATA.map(u => [String(u.id), u]));
 
     // DOM Elements
     const elVillageSelect = document.getElementById('villageSelect');
@@ -292,6 +374,18 @@
     const elTopBar = document.getElementById('topBar');
     const elBtnExitScreenshot = document.getElementById('btnExitScreenshot');
     const elToast = document.getElementById('toast');
+    const elRoutePanelBody = document.getElementById('routePanelBody');
+    const elRoutePanelArrow = document.getElementById('routePanelArrow');
+    const elRouteRangeInput = document.getElementById('routeRangeInput');
+    const elRouteStartSelect = document.getElementById('routeStartSelect');
+    const elChkRouteOnlyPending = document.getElementById('chkRouteOnlyPending');
+    const elBtnPlanRange = document.getElementById('btnPlanRange');
+    const elBtnPlanFiltered = document.getElementById('btnPlanFiltered');
+    const elRouteResultBox = document.getElementById('routeResultBox');
+    const elRouteSummary = document.getElementById('routeSummary');
+    const elRouteWarning = document.getElementById('routeWarning');
+    const elRouteGmapChunks = document.getElementById('routeGmapChunks');
+    const elRouteStopList = document.getElementById('routeStopList');
 
     let toastTimer = null;
     function showToast(msg) {
@@ -398,24 +492,7 @@
           fillOpacity: 0.92
         });
 
-        const gmapUrl = `https://www.google.com/maps/search/?api=1&query=${p.lat},${p.lng}`;
-        const popupHtml = `
-          <div style="min-width:210px;">
-            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:4px;">
-              <span style="font-size:11px;font-weight:700;color:#64748b;">編號 #${escapeHtml(p.id || '-')}・${escapeHtml(p.li)}</span>
-              <span style="font-size:11px;font-weight:700;padding:1px 7px;border-radius:9999px;background:${color};color:#fff;">${escapeHtml(p.status)}</span>
-            </div>
-            <div style="font-size:13px;font-weight:700;color:#0f172a;margin-bottom:6px;">${escapeHtml(p.addr)}</div>
-            <div style="font-size:11px;color:#475569;margin-bottom:8px;">
-              坐標比對：${escapeHtml(p.mt)}<br/>
-              WGS84：${p.lat}, ${p.lng}
-            </div>
-            <a href="${gmapUrl}" target="_blank" rel="noopener noreferrer" style="display:inline-block;width:100%;text-align:center;background:#0f172a;color:#fff;font-size:12px;font-weight:600;padding:6px 10px;border-radius:8px;text-decoration:none;">
-              開啟 Google 地圖導航（官方坐標）
-            </a>
-          </div>
-        `;
-        marker.bindPopup(popupHtml);
+        marker.bindPopup(buildPointPopupHtml(p));
 
         if (state.showLabels && p.id) {
           marker.bindTooltip(p.id, {
@@ -499,6 +576,458 @@
       if (shouldFit && filtered.length > 0) {
         fitCurrentBounds();
       }
+    }
+
+    function buildPointPopupHtml(p, stepIndex) {
+      const color = getStatusColor(p.status);
+      const navUrl = `https://www.google.com/maps/dir/?api=1&destination=${p.lat},${p.lng}&travelmode=driving`;
+      const viewUrl = `https://www.google.com/maps/search/?api=1&query=${p.lat},${p.lng}`;
+      const stepBadge = stepIndex
+        ? `<div style="margin-bottom:5px;"><span style="display:inline-block;font-size:11px;font-weight:800;padding:1px 8px;border-radius:9999px;background:#1d4ed8;color:#fff;">第 ${stepIndex} 站</span></div>`
+        : '';
+      return `
+        <div style="min-width:220px;">
+          ${stepBadge}
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:4px;">
+            <span style="font-size:11px;font-weight:700;color:#64748b;">編號 #${escapeHtml(p.id || '-')}・${escapeHtml(p.li)}</span>
+            <span style="font-size:11px;font-weight:700;padding:1px 7px;border-radius:9999px;background:${color};color:#fff;">${escapeHtml(p.status)}</span>
+          </div>
+          <div style="font-size:13px;font-weight:700;color:#0f172a;margin-bottom:6px;">${escapeHtml(p.addr)}</div>
+          <div style="font-size:11px;color:#475569;margin-bottom:8px;">
+            坐標比對：${escapeHtml(p.mt)}<br/>
+            WGS84：${p.lat}, ${p.lng}
+          </div>
+          <div style="display:flex;gap:6px;">
+            <a href="${navUrl}" target="_blank" rel="noopener noreferrer" style="flex:1;text-align:center;background:#1d4ed8;color:#fff;font-size:12px;font-weight:700;padding:7px 8px;border-radius:8px;text-decoration:none;">
+              🧭 立即導航
+            </a>
+            <a href="${viewUrl}" target="_blank" rel="noopener noreferrer" style="text-align:center;background:#f1f5f9;color:#0f172a;border:1px solid #cbd5e1;font-size:12px;font-weight:600;padding:7px 9px;border-radius:8px;text-decoration:none;">
+              📍 查看
+            </a>
+          </div>
+        </div>
+      `;
+    }
+
+    // ===== 自動路線規劃（OSRM 真實道路優先 ＋ 本機 2-opt 備援）=====
+    function parseIdRange(input) {
+      const normalized = String(input || '')
+        .replace(/[０-９]/g, ch => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0))
+        .replace(/[～~到至—–－]/g, '-')
+        .replace(/[、，；;\s]+/g, ',');
+      const ids = [];
+      const seen = new Set();
+      normalized.split(',').forEach(token => {
+        const t = token.trim();
+        if (!t) return;
+        const m = t.match(/^(\d+)-(\d+)$/);
+        if (m) {
+          let a = parseInt(m[1], 10);
+          let b = parseInt(m[2], 10);
+          if (a > b) { const tmp = a; a = b; b = tmp; }
+          const limit = Math.min(b, a + 500);
+          for (let n = a; n <= limit; n++) {
+            const s = String(n);
+            if (!seen.has(s)) { seen.add(s); ids.push(s); }
+          }
+        } else if (/^\d+$/.test(t)) {
+          const s = String(parseInt(t, 10));
+          if (!seen.has(s)) { seen.add(s); ids.push(s); }
+        }
+      });
+      return ids;
+    }
+
+    function haversineKm(a, b) {
+      const R = 6371;
+      const toRad = d => d * Math.PI / 180;
+      const dLat = toRad(b.lat - a.lat);
+      const dLng = toRad(b.lng - a.lng);
+      const lat1 = toRad(a.lat);
+      const lat2 = toRad(b.lat);
+      const h = Math.sin(dLat / 2) ** 2 + Math.cos(lat1) * Math.cos(lat2) * Math.sin(dLng / 2) ** 2;
+      return 2 * R * Math.asin(Math.min(1, Math.sqrt(h)));
+    }
+
+    function getCurrentGpsPosition() {
+      return new Promise((resolve, reject) => {
+        if (!navigator.geolocation) {
+          reject(new Error('此裝置不支援定位'));
+          return;
+        }
+        navigator.geolocation.getCurrentPosition(
+          pos => resolve({ name: '目前位置（GPS）', lat: pos.coords.latitude, lng: pos.coords.longitude, isGps: true }),
+          err => reject(err),
+          { enableHighAccuracy: true, timeout: 6000, maximumAge: 60000 }
+        );
+      });
+    }
+
+    function solveLocalRoute(stops, startOrigin) {
+      if (stops.length <= 1) {
+        const dist = (startOrigin && stops.length === 1) ? haversineKm(startOrigin, stops[0]) : 0;
+        return { ordered: stops.slice(), distanceKm: dist, durationMin: null, geometry: null, engine: 'local' };
+      }
+
+      // 建構距離矩陣用節點（0 為起點）
+      const nodes = startOrigin ? [startOrigin, ...stops] : stops.slice();
+      const n = nodes.length;
+      const visited = new Array(n).fill(false);
+      const order = [0];
+      visited[0] = true;
+
+      for (let step = 1; step < n; step++) {
+        const last = order[order.length - 1];
+        let bestIdx = -1;
+        let bestDist = Infinity;
+        for (let i = 1; i < n; i++) {
+          if (visited[i]) continue;
+          const d = haversineKm(nodes[last], nodes[i]);
+          if (d < bestDist) {
+            bestDist = d;
+            bestIdx = i;
+          }
+        }
+        if (bestIdx !== -1) {
+          visited[bestIdx] = true;
+          order.push(bestIdx);
+        }
+      }
+
+      // 2-opt 路徑反轉優化（固定起點 index 0）
+      let improved = true;
+      let iter = 0;
+      while (improved && iter < 120) {
+        improved = false;
+        iter++;
+        for (let i = 1; i < n - 1; i++) {
+          for (let j = i + 1; j < n; j++) {
+            const a = nodes[order[i - 1]];
+            const b = nodes[order[i]];
+            const c = nodes[order[j]];
+            const d = (j + 1 < n) ? nodes[order[j + 1]] : null;
+            const cur = haversineKm(a, b) + (d ? haversineKm(c, d) : 0);
+            const alt = haversineKm(a, c) + (d ? haversineKm(b, d) : 0);
+            if (alt + 1e-6 < cur) {
+              let l = i, r = j;
+              while (l < r) {
+                const tmp = order[l]; order[l] = order[r]; order[r] = tmp;
+                l++; r--;
+              }
+              improved = true;
+            }
+          }
+        }
+      }
+
+      let totalKm = 0;
+      for (let i = 0; i < order.length - 1; i++) {
+        totalKm += haversineKm(nodes[order[i]], nodes[order[i + 1]]);
+      }
+
+      const orderedStops = startOrigin
+        ? order.slice(1).map(idx => nodes[idx])
+        : order.map(idx => nodes[idx]);
+
+      return { ordered: orderedStops, distanceKm: totalKm, durationMin: null, geometry: null, engine: 'local' };
+    }
+
+    async function solveOsrmTrip(stops, startOrigin) {
+      const nodes = startOrigin ? [startOrigin, ...stops] : stops.slice();
+      if (nodes.length < 2) {
+        return { ordered: stops.slice(), distanceKm: 0, durationMin: 0, geometry: null, engine: 'local' };
+      }
+      if (nodes.length > 50) {
+        throw new Error('點數超過 50 處，改用本機極速演算法');
+      }
+
+      const coords = nodes.map(p => `${p.lng},${p.lat}`).join(';');
+      const url = `https://router.project-osrm.org/trip/v1/driving/${coords}?source=first&roundtrip=false&overview=full&geometries=geojson`;
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 8000);
+      try {
+        const resp = await fetch(url, { signal: controller.signal });
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        const data = await resp.json();
+        if (data.code !== 'Ok' || !data.trips || !data.trips.length || !data.waypoints) {
+          throw new Error(data.message || 'OSRM 無回傳路線');
+        }
+        const orderedNodes = new Array(nodes.length);
+        data.waypoints.forEach((wp, origIdx) => {
+          orderedNodes[wp.waypoint_index] = nodes[origIdx];
+        });
+        const orderedStops = (startOrigin ? orderedNodes.slice(1) : orderedNodes).filter(Boolean);
+        const trip = data.trips[0];
+        const latlngs = trip.geometry && trip.geometry.coordinates
+          ? trip.geometry.coordinates.map(c => [c[1], c[0]])
+          : null;
+        return {
+          ordered: orderedStops,
+          distanceKm: (trip.distance || 0) / 1000,
+          durationMin: Math.round((trip.duration || 0) / 60),
+          geometry: latlngs,
+          engine: 'osrm'
+        };
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+
+    function clearRoute() {
+      routeLayer.clearLayers();
+      elRouteResultBox.classList.add('hidden');
+      elRouteSummary.textContent = '';
+      elRouteWarning.classList.add('hidden');
+      elRouteWarning.textContent = '';
+      elRouteGmapChunks.innerHTML = '';
+      elRouteStopList.innerHTML = '';
+    }
+
+    function buildGmapMultiStopUrl(stopsSlice, originPoint) {
+      const dest = stopsSlice[stopsSlice.length - 1];
+      const waypoints = stopsSlice.slice(0, -1).map(p => `${p.lat},${p.lng}`).join('|');
+      const params = new URLSearchParams({
+        api: '1',
+        destination: `${dest.lat},${dest.lng}`,
+        travelmode: 'driving'
+      });
+      if (originPoint) {
+        params.set('origin', `${originPoint.lat},${originPoint.lng}`);
+      }
+      if (waypoints) {
+        params.set('waypoints', waypoints);
+      }
+      return `https://www.google.com/maps/dir/?${params.toString()}`;
+    }
+
+    function renderRouteResult(result, startOrigin, warnings) {
+      routeLayer.clearLayers();
+      const ordered = result.ordered;
+      const boundsPts = [];
+
+      // 畫路線（OSRM 實際道路實線，或本機演算法虛線）
+      const lineCoords = result.geometry && result.geometry.length > 1
+        ? result.geometry
+        : [
+            ...(startOrigin ? [[startOrigin.lat, startOrigin.lng]] : []),
+            ...ordered.map(p => [p.lat, p.lng])
+          ];
+
+      if (lineCoords.length > 1) {
+        // 白色外框讓深藍線在地圖上更清楚
+        L.polyline(lineCoords, { color: '#ffffff', weight: 7, opacity: 0.85 }).addTo(routeLayer);
+        L.polyline(lineCoords, {
+          color: '#1d4ed8',
+          weight: 4,
+          opacity: 0.92,
+          dashArray: result.engine === 'osrm' ? null : '8 6'
+        }).addTo(routeLayer);
+      }
+
+      // 起點標記
+      if (startOrigin) {
+        const startIcon = L.divIcon({
+          className: '',
+          html: '<div class="route-start-pin">起</div>',
+          iconSize: [26, 26],
+          iconAnchor: [13, 13]
+        });
+        L.marker([startOrigin.lat, startOrigin.lng], { icon: startIcon, zIndexOffset: 900 })
+          .bindPopup(`<strong>出發起點</strong><br/>${escapeHtml(startOrigin.name)}`)
+          .addTo(routeLayer);
+        boundsPts.push([startOrigin.lat, startOrigin.lng]);
+      }
+
+      // 各站編號標記
+      const routeMarkers = [];
+      ordered.forEach((p, idx) => {
+        const stepNum = idx + 1;
+        const icon = L.divIcon({
+          className: '',
+          html: `<div class="route-step-pin">${stepNum}</div>`,
+          iconSize: [24, 24],
+          iconAnchor: [12, 12]
+        });
+        const m = L.marker([p.lat, p.lng], { icon, zIndexOffset: 800 + (ordered.length - idx) })
+          .bindPopup(buildPointPopupHtml(p, stepNum))
+          .addTo(routeLayer);
+        routeMarkers.push(m);
+        boundsPts.push([p.lat, p.lng]);
+      });
+
+      if (boundsPts.length > 0) {
+        map.fitBounds(L.latLngBounds(boundsPts), { padding: [50, 50], maxZoom: 18 });
+      }
+
+      // 摘要資訊
+      const engineLabel = result.engine === 'osrm' ? 'OSRM 實際道路' : '本機順路演算法';
+      const distText = result.distanceKm ? `約 ${result.distanceKm.toFixed(1)} 公里` : '';
+      const durText = result.durationMin !== null ? `・約 ${result.durationMin} 分鐘` : '';
+      elRouteSummary.textContent = `共 ${ordered.length} 站${distText ? '｜' + distText : ''}${durText}（${engineLabel}）`;
+
+      if (warnings && warnings.length > 0) {
+        elRouteWarning.textContent = warnings.join('；');
+        elRouteWarning.classList.remove('hidden');
+      } else {
+        elRouteWarning.classList.add('hidden');
+      }
+
+      // Google Maps 分段導航（每段最多 9 站）
+      elRouteGmapChunks.innerHTML = '';
+      const CHUNK_SIZE = 9;
+      for (let i = 0; i < ordered.length; i += CHUNK_SIZE) {
+        const slice = ordered.slice(i, i + CHUNK_SIZE);
+        const segIdx = Math.floor(i / CHUNK_SIZE) + 1;
+        let segOrigin = null;
+        if (i === 0) {
+          // 若選 GPS 起點，留空讓 Google Maps 直接以當下位置開始導航
+          segOrigin = (startOrigin && !startOrigin.isGps) ? startOrigin : null;
+        } else {
+          segOrigin = ordered[i - 1];
+        }
+        const a = document.createElement('a');
+        a.href = buildGmapMultiStopUrl(slice, segOrigin);
+        a.target = '_blank';
+        a.rel = 'noopener noreferrer';
+        a.className = 'inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold transition';
+        const fromN = i + 1;
+        const toN = i + slice.length;
+        a.textContent = ordered.length <= CHUNK_SIZE
+          ? `🚗 Google Maps 導航（1–${toN} 站）`
+          : `🚗 第 ${segIdx} 段導航（${fromN}–${toN} 站）`;
+        elRouteGmapChunks.appendChild(a);
+      }
+
+      // 順路清單
+      elRouteStopList.innerHTML = '';
+      ordered.forEach((p, idx) => {
+        const stepNum = idx + 1;
+        const row = document.createElement('div');
+        row.className = 'flex items-center justify-between gap-1.5 py-1.5';
+
+        const btnFocus = document.createElement('button');
+        btnFocus.type = 'button';
+        btnFocus.className = 'flex items-center gap-1.5 min-w-0 flex-1 text-left hover:text-blue-700 transition';
+        btnFocus.innerHTML = `
+          <span class="w-5 h-5 rounded-full bg-blue-600 text-white text-[10px] font-bold inline-flex items-center justify-center shrink-0">${stepNum}</span>
+          <span class="text-[11px] font-semibold text-slate-800 truncate">#${escapeHtml(p.id)} ${escapeHtml(p.addr.replace(/^草屯鎮/, ''))}</span>
+        `;
+        btnFocus.addEventListener('click', () => {
+          map.setView([p.lat, p.lng], Math.max(map.getZoom(), 17), { animate: true });
+          routeMarkers[idx].openPopup();
+          elSidebar.classList.add('-translate-x-full');
+        });
+
+        const navLink = document.createElement('a');
+        navLink.href = `https://www.google.com/maps/dir/?api=1&destination=${p.lat},${p.lng}&travelmode=driving`;
+        navLink.target = '_blank';
+        navLink.rel = 'noopener noreferrer';
+        navLink.className = 'px-1.5 py-0.5 rounded bg-slate-100 hover:bg-blue-100 text-[10px] font-semibold text-blue-700 shrink-0';
+        navLink.textContent = '導航';
+
+        row.appendChild(btnFocus);
+        row.appendChild(navLink);
+        elRouteStopList.appendChild(row);
+      });
+
+      elRouteResultBox.classList.remove('hidden');
+    }
+
+    async function runRoutePlanner(mode) {
+      const onlyPending = elChkRouteOnlyPending.checked;
+      const warnings = [];
+      let targets = [];
+
+      if (mode === 'range') {
+        const raw = elRouteRangeInput.value.trim();
+        if (!raw) {
+          showToast('請先輸入編號範圍，例如 100-120');
+          elRouteRangeInput.focus();
+          return;
+        }
+        const ids = parseIdRange(raw);
+        if (ids.length === 0) {
+          showToast('無法辨識編號格式，請輸入如 100-120 或 100,105');
+          return;
+        }
+        const unmatchedHits = [];
+        const skippedVisited = [];
+        ids.forEach(id => {
+          const p = POINT_BY_ID.get(id);
+          if (p) {
+            if (onlyPending && p.status !== '未訪查') {
+              skippedVisited.push(id);
+            } else {
+              targets.push(p);
+            }
+          } else if (UNMATCHED_BY_ID.has(id)) {
+            unmatchedHits.push(id);
+          }
+        });
+        if (skippedVisited.length > 0) {
+          warnings.push(`已略過 ${skippedVisited.length} 筆已去過門牌`);
+        }
+        if (unmatchedHits.length > 0) {
+          warnings.push(`略過 ${unmatchedHits.length} 筆無座標門牌（#${unmatchedHits.slice(0, 5).join(', #')}${unmatchedHits.length > 5 ? '…' : ''}）`);
+        }
+      } else {
+        targets = onlyPending
+          ? lastFilteredPoints.filter(p => p.status === '未訪查')
+          : lastFilteredPoints.slice();
+      }
+
+      if (targets.length === 0) {
+        showToast(onlyPending ? '範圍內沒有「未訪查」的可定位門牌（可取消勾選只排未訪查）' : '範圍內找不到可定位的門牌');
+        return;
+      }
+
+      // 決定起點
+      let startOrigin = null;
+      const startMode = elRouteStartSelect.value;
+      if (startMode === 'station') {
+        startOrigin = CAOTUN_STATION;
+      } else if (startMode === 'gps') {
+        showToast('正在取得手機定位與規劃路線...');
+        try {
+          startOrigin = await getCurrentGpsPosition();
+        } catch (err) {
+          warnings.push('無法取得 GPS 定位，已改從範圍內第一點開始');
+          startOrigin = null;
+        }
+      }
+
+      elBtnPlanRange.disabled = true;
+      elBtnPlanFiltered.disabled = true;
+      const origRangeText = elBtnPlanRange.textContent;
+      const origFilterText = elBtnPlanFiltered.textContent;
+      elBtnPlanRange.textContent = '規劃中...';
+      elBtnPlanFiltered.textContent = '規劃中...';
+
+      try {
+        let result;
+        try {
+          result = await solveOsrmTrip(targets, startOrigin);
+        } catch (osrmErr) {
+          result = solveLocalRoute(targets, startOrigin);
+          if (targets.length > 50) {
+            warnings.push('點位超過 50 處，已改用本機演算法');
+          } else {
+            warnings.push('OSRM 道路伺服器忙碌或無網路，已自動切換本機順路演算法');
+          }
+        }
+        renderRouteResult(result, startOrigin, warnings);
+        showToast(`路線規劃完成：共 ${result.ordered.length} 站`);
+      } finally {
+        elBtnPlanRange.disabled = false;
+        elBtnPlanFiltered.disabled = false;
+        elBtnPlanRange.textContent = origRangeText;
+        elBtnPlanFiltered.textContent = origFilterText;
+      }
+    }
+
+    function setRoutePanelOpen(open) {
+      elRoutePanelBody.classList.toggle('hidden', !open);
+      elRoutePanelArrow.textContent = open ? '收合 ▲' : '展開 ▼';
     }
 
     // Export current filtered points as KML
@@ -691,6 +1220,27 @@
     document.getElementById('btnToggleLegend').addEventListener('click', () => {
       const isHidden = elLegendBody.classList.toggle('hidden');
       elLegendArrow.textContent = isHidden ? '展開' : '收合';
+    });
+
+    document.getElementById('btnToggleRoutePanel').addEventListener('click', () => {
+      const isOpening = elRoutePanelBody.classList.contains('hidden');
+      setRoutePanelOpen(isOpening);
+    });
+
+    document.getElementById('btnOpenRoutePanel').addEventListener('click', () => {
+      elSidebar.classList.remove('-translate-x-full');
+      setRoutePanelOpen(true);
+      setTimeout(() => elRouteRangeInput.focus(), 180);
+    });
+
+    elBtnPlanRange.addEventListener('click', () => runRoutePlanner('range'));
+    elBtnPlanFiltered.addEventListener('click', () => runRoutePlanner('filtered'));
+    document.getElementById('btnClearRoute').addEventListener('click', () => {
+      clearRoute();
+      showToast('已清除規劃路線');
+    });
+    elRouteRangeInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') runRoutePlanner('range');
     });
 
     window.addEventListener('resize', () => {
