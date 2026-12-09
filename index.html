@@ -90,35 +90,35 @@
 <body class="text-slate-800 flex flex-col h-screen">
 
   <!-- Top Toolbar -->
-  <header id="topBar" class="h-14 bg-slate-900 text-white px-3 md:px-4 flex items-center justify-between gap-2 shrink-0 shadow-md z-30">
-    <div class="flex items-center gap-2 min-w-0">
-      <button type="button" id="btnToggleSidebar" class="md:hidden inline-flex items-center justify-center w-9 h-9 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-100 shrink-0" title="開啟或收合里別選單">
+  <header id="topBar" class="h-14 bg-slate-900 text-white px-2 sm:px-4 flex items-center justify-between gap-1.5 sm:gap-2 shrink-0 shadow-md z-30">
+    <div class="flex items-center gap-2 shrink-0 md:min-w-0 md:shrink">
+      <button type="button" id="btnToggleSidebar" class="md:hidden inline-flex items-center justify-center w-9 h-9 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-100 shrink-0" title="開啟或收合里別選單">
         ☰
       </button>
       <div class="hidden sm:flex w-8 h-8 rounded-lg bg-red-600 items-center justify-center font-bold text-sm shrink-0">消</div>
-      <div class="truncate">
+      <div class="hidden md:block truncate">
         <h1 class="text-sm md:text-base font-bold tracking-tight truncate">草屯鎮 115 年住警器舊換新地圖</h1>
-        <p class="text-[11px] text-slate-300 hidden sm:block truncate">南投縣官方戶政門牌坐標（與國土測繪同源）</p>
+        <p class="text-[11px] text-slate-300 truncate">南投縣官方戶政門牌坐標（與國土測繪同源）</p>
       </div>
     </div>
 
-    <div class="flex items-center gap-1.5 sm:gap-2 shrink-0">
-      <select id="basemapSelect" class="bg-slate-800 text-slate-100 text-xs sm:text-sm rounded-lg px-2.5 py-1.5 border border-slate-700 focus:outline-none focus:ring-2 focus:ring-red-500">
+    <div class="flex items-center gap-1 sm:gap-2 min-w-0">
+      <select id="basemapSelect" class="bg-slate-800 text-slate-100 text-xs sm:text-sm rounded-lg px-2 sm:px-2.5 py-1.5 border border-slate-700 focus:outline-none focus:ring-2 focus:ring-red-500 max-w-[118px] sm:max-w-none truncate">
         <option value="nlsc_emap">國土測繪電子地圖</option>
         <option value="nlsc_photo">國土測繪航照圖</option>
         <option value="arcgis_street">ArcGIS 街道圖 (備援)</option>
       </select>
 
-      <button type="button" id="btnOpenRoutePanel" class="px-2.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs sm:text-sm font-semibold transition">
+      <button type="button" id="btnOpenRoutePanel" class="px-2 sm:px-2.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs sm:text-sm font-semibold transition shrink-0">
         🧭 <span class="hidden sm:inline">路線規劃</span><span class="sm:hidden">路線</span>
       </button>
 
-      <button type="button" id="btnFitBounds" class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs sm:text-sm font-medium transition">
-        縮放全里
+      <button type="button" id="btnFitBounds" class="px-2 sm:px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs sm:text-sm font-medium transition shrink-0">
+        <span class="hidden sm:inline">縮放全里</span><span class="sm:hidden">全里</span>
       </button>
 
-      <button type="button" id="btnScreenshotMode" class="px-2.5 py-1.5 rounded-lg bg-red-600 hover:bg-red-500 text-white text-xs sm:text-sm font-semibold transition">
-        截圖模式
+      <button type="button" id="btnScreenshotMode" class="px-2 sm:px-2.5 py-1.5 rounded-lg bg-red-600 hover:bg-red-500 text-white text-xs sm:text-sm font-semibold transition shrink-0">
+        <span class="hidden sm:inline">截圖模式</span><span class="sm:hidden">截圖</span>
       </button>
     </div>
   </header>
